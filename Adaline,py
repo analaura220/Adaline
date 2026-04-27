@@ -1,0 +1,149 @@
+# Rede Adaline — Classificação de sinais para Válvula A (-1) ou Válvula B (+1)
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from sklearn.preprocessing import StandardScaler
+
+# ─────────────────────────────────────────────
+# 1. Carregar e normalizar dados de treinamento
+# ─────────────────────────────────────────────
+df = pd.read_excel('PP02_dados-treinamento.xls')
+x_raw = df.iloc[:, [0,1,2,3]].values
+y     = df.iloc[:, 4].values
+
+sc = StandardScaler()
+x  = sc.fit_transform(x_raw)
+
+# ─────────────────────────────────────────────
+# 2. Classe Adaline
+# ─────────────────────────────────────────────
+class Adaline:
+    """
+    Pseudocódigo — Treinamento:
+      1. Inicializar pesos w aleatórios em [0, 1]
+      2. Para cada época:
+           a. y_net = X·w[1:] + w[0]   (net_input)
+           b. erro  = d - y_net
+           c. w[0]  += η · Σ(erro)
+           w[1:]    += η · Xᵀ · erro
+           d. MSE   = (1/2) · Σ(erro²)
+           e. Se MSE ≤ ε → parar
+    Pseudocódigo — Operação:
+      1. y_net = X·w[1:] + w[0]
+      2. y = +1 se y_net ≥ 0, senão -1
+    """
+    def __init__(self, eta=0.0025, epsilon=1e-6, max_epoch=100000):
+        self.eta       = eta
+        self.epsilon   = epsilon
+        self.max_epoch = max_epoch
+
+    def fit(self, X, y, seed=None):
+        np.random.seed(seed)
+        self.w_inicial_ = np.random.uniform(0, 1, X.shape[1] + 1)
+        self.weight_    = self.w_inicial_.copy()
+        self.mse_       = []
+
+        for epoch in range(1, self.max_epoch + 1):
+            output = X.dot(self.weight_[1:]) + self.weight_[0]
+            error  = y - output
+
+            self.weight_[0]  += self.eta * np.sum(error)
+            self.weight_[1:] += self.eta * X.T.dot(error)
+
+            mse = 0.5 * np.sum(error ** 2)
+            self.mse_.append(mse)
+
+            if mse <= self.epsilon:
+                break
+
+        self.epochs_ = epoch
+        return self
+
+    def predict(self, X):
+        X = np.array(X)
+        net = X.dot(self.weight_[1:]) + self.weight_[0]
+        return np.where(net >= 0.0, 1, -1)
+
+
+# ─────────────────────────────────────────────
+# 3. Cinco treinamentos — Tabela 1
+# ─────────────────────────────────────────────
+seeds  = [0, 7, 16, 42, 99]
+redes  = []
+labels = ['w0 (bias)', 'w1', 'w2', 'w3', 'w4']
+
+print("=" * 72)
+print("TABELA 1 — Registro do Treinamento da Rede Adaline")
+print(f"{'η = 0,0025':>35}   {'ε = 10⁻⁶':}")
+print("=" * 72)
+
+for i, seed in enumerate(seeds):
+    clf = Adaline()
+    clf.fit(x, y, seed=seed)
+    redes.append(clf)
+
+    print(f"\n{'─'*72}")
+    print(f" Treinamento {i+1}  |  Épocas: {clf.epochs_}  |  MSE final: {clf.mse_[-1]:.2e}")
+    print(f"{'─'*72}")
+    print(f"  {'Peso':<12} {'Inicial':>14} {'Final':>14}")
+    print(f"  {'─'*40}")
+    for lbl, wi, wf in zip(labels, clf.w_inicial_, clf.weight_):
+        print(f"  {lbl:<12} {wi:14.6f} {wf:14.6f}")
+
+    # Salvar rede como CSV legível
+    df_rede = pd.DataFrame({
+        'peso'   : labels,
+        'inicial': clf.w_inicial_,
+        'final'  : clf.weight_
+    })
+    df_rede.to_csv(f'rede_{i+1}.csv', index=False)
+
+print(f"\n{'─'*72}")
+print("Redes salvas: rede_1.csv ... rede_5.csv")
+
+
+# ─────────────────────────────────────────────
+# 4. Gráfico de MSE por época — um subplot por treinamento
+# ─────────────────────────────────────────────
+fig, axes = plt.subplots(1, 5, figsize=(20, 4), sharey=False)
+fig.suptitle('Evolução do Erro Médio Quadrático por Época', fontsize=13)
+
+for i, (clf, ax) in enumerate(zip(redes, axes)):
+    ax.plot(range(1, clf.epochs_ + 1), clf.mse_, color='steelblue', linewidth=1)
+    ax.axhline(y=1e-6, color='red', linestyle='--', linewidth=0.8, label='ε = 10⁻⁶')
+    ax.set_title(f'Treinamento {i+1}\n({clf.epochs_} épocas)', fontsize=10)
+    ax.set_xlabel('Épocas')
+    ax.set_ylabel('MSE')
+    ax.legend(fontsize=8)
+
+plt.tight_layout()
+plt.savefig('erros_epocas.png', dpi=150)
+plt.close()
+print("Gráfico salvo: erros_epocas.png")
+
+
+# ─────────────────────────────────────────────
+# 5. Validação das 5 redes — Tabela 2
+# ─────────────────────────────────────────────
+df_val    = pd.read_excel('PP02_dados-validacao.xls')
+x_val_raw = df_val.iloc[:, [0,1,2,3]].values
+x_val     = sc.transform(x_val_raw)
+
+print("\n" + "=" * 72)
+print("TABELA 2 — Validação das Redes Adaline (saída y por amostra)")
+print("=" * 72)
+
+header = f"  {'Amostra':<10}" + "".join([f"{'Rede '+str(i+1):>10}" for i in range(5)])
+print(header)
+print(f"  {'─'*60}")
+
+resultados = np.array([rede.predict(x_val) for rede in redes])  # (5, n_amostras)
+
+for j in range(x_val.shape[0]):
+    linha = f"  {j+1:<10}"
+    for i in range(5):
+        val = resultados[i, j]
+        rotulo = '+1 (B)' if val == 1 else '-1 (A)'
+        linha += f"{rotulo:>10}"
+    print(linha)
